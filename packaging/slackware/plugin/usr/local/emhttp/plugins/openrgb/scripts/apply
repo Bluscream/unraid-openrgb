@@ -1,0 +1,9 @@
+#!/bin/bash
+# Run by /update.php after the settings page saved openrgb.cfg.
+set -uo pipefail
+
+if grep -qx 'SERVICE="enable"' /boot/config/plugins/openrgb/openrgb.cfg 2>/dev/null; then
+    /etc/rc.d/rc.openrgb restart
+else
+    /etc/rc.d/rc.openrgb stop
+fi

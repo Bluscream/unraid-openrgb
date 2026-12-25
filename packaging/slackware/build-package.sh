@@ -307,6 +307,12 @@ if [ -n "$build_info" ]; then
 fi
 chmod 0755 "${stage}/install/doinst.sh"
 
+# Settings page (Settings > OpenRGB) and the SDK server service script.
+cp -R "${SCRIPT_DIR}/plugin/." "$stage/"
+chmod 0755 "${stage}/etc/rc.d/rc.openrgb" "${stage}/usr/local/emhttp/plugins/openrgb/scripts/apply"
+find "${stage}/usr/local/emhttp" -type d -exec chmod 0755 {} +
+find "${stage}/usr/local/emhttp" -type f ! -path '*/scripts/*' -exec chmod 0644 {} +
+
 cat > "${stage}/usr/bin/openrgb" <<'EOF'
 #!/bin/sh
 set -eu

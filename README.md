@@ -94,6 +94,24 @@ post-install udev reload. It does not install SSH files or replace system
 libraries. Unraid re-runs the installed `.plg` at every boot and reinstalls
 the package from the copy cached in `/boot/config/plugins/openrgb/`.
 
+## SDK server (Settings › User Utilities › OpenRGB)
+
+The settings page (`/usr/local/emhttp/plugins/openrgb/OpenRGB.page`) saves to
+`/boot/config/plugins/openrgb/openrgb.cfg`:
+
+| Key | Default | Meaning |
+| :--- | :--- | :--- |
+| `SERVICE` | `disable` | `enable` runs the headless SDK server, also at boot |
+| `PORT` | `6742` | SDK port, 1024–65535 |
+| `HOST` | `0.0.0.0` | bind address (an IP; the SDK protocol has no authentication) |
+| `I2C` | `no` | `yes` loads `i2c-dev` plus `i2c-piix4` (AMD) or `i2c-i801` (Intel) before start |
+
+The page shows whether the server runs, its PID and listening socket. The
+service script `/etc/rc.d/rc.openrgb start|stop|restart|status` runs
+`openrgb --server --server-host HOST --server-port PORT` and logs to
+`/var/log/openrgb.log`. The plugin starts it after install and at boot when
+enabled, and stops it before an upgrade and on removal.
+
 The package build and verifier documentation is in
 `packaging/slackware/README.md`.
 

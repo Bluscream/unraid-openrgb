@@ -54,5 +54,7 @@ require_entry ./etc/udev/rules.d/60-openrgb.rules
 require_entry ./install/doinst.sh
 require_entry ./install/slack-desc
 require_entry ./usr/bin/openrgb
+require_entry ./etc/rc.d/rc.openrgb
+require_entry ./usr/local/emhttp/plugins/openrgb/OpenRGB.page
 
 printf 'verified %s\n' "$package"

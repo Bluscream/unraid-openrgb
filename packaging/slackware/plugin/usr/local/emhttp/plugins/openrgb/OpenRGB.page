@@ -1,0 +1,81 @@
+Menu="Utilities"
+Type="xmenu"
+Title="OpenRGB"
+Icon="lightbulb-o"
+Tag="lightbulb-o"
+---
+<?php
+$openrgbPlugin = "openrgb";
+$openrgbCfg = parse_plugin_cfg($openrgbPlugin);
+
+$openrgbStatus = trim((string)shell_exec("/etc/rc.d/rc.openrgb status 2>/dev/null"));
+$openrgbRunning = (strpos($openrgbStatus, "running ") === 0);
+$openrgbPid = $openrgbRunning ? (int)substr($openrgbStatus, 8) : 0;
+
+$openrgbListen = [];
+if ($openrgbPid > 0) {
+    foreach (explode("\n", (string)shell_exec("ss -Hltnp 2>/dev/null")) as $openrgbLine) {
+        if (strpos($openrgbLine, "pid=$openrgbPid,") === false) continue;
+        $openrgbFields = preg_split('/\s+/', trim($openrgbLine));
+        if (isset($openrgbFields[3])) $openrgbListen[] = $openrgbFields[3];
+    }
+}
+
+function openrgb_h($value) {
+    return htmlspecialchars((string)$value, ENT_QUOTES, 'UTF-8');
+}
+?>
+
+_(Server status)_:
+: <?php if ($openrgbRunning): ?>
+<span class="green-text"><i class="fa fa-play-circle"></i> _(Running)_</span>,
+PID <?=openrgb_h($openrgbPid)?>,
+_(listening on)_ <?=$openrgbListen ? openrgb_h(implode(", ", $openrgbListen)) : "_(no socket yet)_"?>
+<?php else: ?>
+<span class="red-text"><i class="fa fa-square"></i> _(Stopped)_</span>
+<?php endif; ?>
+&nbsp; <a href="/Tools/Syslog?file=/var/log/openrgb.log" target="_blank">openrgb.log</a>
+
+<form markdown="1" name="openrgb_settings" method="POST" action="/update.php" target="progressFrame">
+<input type="hidden" name="#file" value="openrgb/openrgb.cfg">
+<input type="hidden" name="#include" value="/plugins/openrgb/include/update.php">
+<input type="hidden" name="#command" value="/plugins/openrgb/scripts/apply">
+
+_(Enable SDK server)_:
+: <select name="SERVICE">
+  <?=mk_option($openrgbCfg['SERVICE'] ?? 'disable', "disable", _("No"))?>
+  <?=mk_option($openrgbCfg['SERVICE'] ?? 'disable', "enable", _("Yes"))?>
+  </select>
+
+:openrgb_service_help:
+> Runs `openrgb --server` headless so OpenRGB clients (desktop app, Home Assistant, scripts) can control the lighting. Starts at boot when enabled.
+:end
+
+_(SDK server port)_:
+: <input type="number" name="PORT" min="1024" max="65535" required value="<?=openrgb_h($openrgbCfg['PORT'] ?? '6742')?>" class="narrow">
+
+:openrgb_port_help:
+> TCP port of the SDK server, 1024-65535. Default: 6742.
+:end
+
+_(Bind address)_:
+: <input type="text" name="HOST" maxlength="45" required pattern="[0-9A-Fa-f.:]+" value="<?=openrgb_h($openrgbCfg['HOST'] ?? '0.0.0.0')?>">
+
+:openrgb_host_help:
+> IP address the server listens on. `0.0.0.0` accepts connections on every interface, `127.0.0.1` only from this server. The SDK protocol has no authentication.
+:end
+
+_(Load I2C/SMBus drivers)_:
+: <select name="I2C">
+  <?=mk_option($openrgbCfg['I2C'] ?? 'no', "no", _("No"))?>
+  <?=mk_option($openrgbCfg['I2C'] ?? 'no', "yes", _("Yes"))?>
+  </select>
+
+:openrgb_i2c_help:
+> Loads `i2c-dev` plus `i2c-piix4` (AMD) or `i2c-i801` (Intel) before the server starts, which OpenRGB needs for RAM and many motherboard controllers. Off by default.
+:end
+
+&nbsp;
+: <input type="submit" name="#default" value="_(Default)_">
+  <input type="submit" name="#apply" value="_(Apply)_" disabled><input type="button" value="_(Done)_" onclick="done()">
+</form>

@@ -172,7 +172,8 @@ cat > "$plugin_path" <<EOF
 <DESCRIPTION>
 <![CDATA[
 OpenRGB controls supported RGB lighting devices from Unraid.
-This plugin installs the OpenRGB command-line runtime, udev rules, and wrapper command.
+This plugin installs the OpenRGB command-line runtime, udev rules, and wrapper command,
+plus an optional headless SDK server configured under Settings > OpenRGB.
 It does not install kernel modules or replace system libraries.
 Built from ${upstream_note}.
 Project: https://openrgb.org/
@@ -184,6 +185,7 @@ Project: https://openrgb.org/
 ###&version;
 - Install ${upstream_note}.
 - Add plugin metadata and support links.
+- Add Settings > OpenRGB: SDK server service (rc.openrgb), port, bind address, optional I2C drivers.
 ]]>
 </CHANGES>
 
@@ -193,6 +195,9 @@ Project: https://openrgb.org/
 mkdir -p /boot/config/plugins/&name;
 find /boot/config/plugins/&name; -maxdepth 1 -type f -name 'openrgb-*.txz' \\
   ! -name '&package;' -delete
+
+# Stop a running SDK server before its package is replaced.
+if [ -x /etc/rc.d/rc.openrgb ]; then /etc/rc.d/rc.openrgb stop >/dev/null 2>&amp;1; fi
 
 # OpenRGB contains no shared system libraries and no kernel modules.
 for installed in /var/log/packages/openrgb-*; do
@@ -207,8 +212,16 @@ done
 <MD5>&packageMD5;</MD5>
 </FILE>
 
+<FILE Run="/bin/bash">
+<INLINE>
+# Start the SDK server (at boot and after install) when enabled in Settings > OpenRGB.
+/etc/rc.d/rc.openrgb boot
+</INLINE>
+</FILE>
+
 <FILE Run="/bin/bash" Method="remove">
 <INLINE>
+if [ -x /etc/rc.d/rc.openrgb ]; then /etc/rc.d/rc.openrgb stop; fi
 for installed in /var/log/packages/openrgb-*; do
   [ -f "\$installed" ] || continue
   /sbin/removepkg "\$(basename "\$installed")" >/dev/null 2>&amp;1 || true
