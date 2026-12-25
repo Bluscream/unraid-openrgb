@@ -12,11 +12,12 @@ appimage=""
 appdir=""
 build_appimage=0
 qt="qt6"
-openrgb_version="1.0"
+openrgb_version="1.1"
 architecture="x86_64"
 package_release="1"
 output_dir="${SCRIPT_DIR}/out"
 udev_rules=""
+build_info=""
 source_date_epoch="${SOURCE_DATE_EPOCH:-0}"
 targets=()
 source_root="$REPO_ROOT"
@@ -39,11 +40,13 @@ Options:
   --qt VALUE            Qt value for --build-appimage: qt5 or qt6. (default: qt6)
   --target VALUE        Optional package tag, for example unraid.
                         Repeat this option to build more than one package.
-  --version VALUE       OpenRGB package version. (default: 1.0)
+  --version VALUE       OpenRGB package version. (default: 1.1)
   --architecture VALUE Package architecture. (default: x86_64)
   --release VALUE       Slackware package release. (default: 1)
   --output-dir PATH     Output directory. (default: packaging/slackware/out)
   --udev-rules PATH     Use an existing 60-openrgb.rules file.
+  --build-info PATH     Install this file as the package BUILDINFO (upstream
+                        tag, commit and artifact checksum).
   --source-root PATH    OpenRGB source tree to build. (default: repository root)
   -h, --help            Show this help.
 
@@ -122,6 +125,11 @@ while [ "$#" -gt 0 ]; do
         --udev-rules)
             [ "$#" -ge 2 ] || die "--udev-rules needs a path"
             udev_rules="$2"
+            shift 2
+            ;;
+        --build-info)
+            [ "$#" -ge 2 ] || die "--build-info needs a path"
+            build_info="$2"
             shift 2
             ;;
         --source-root)
@@ -229,6 +237,11 @@ if [ -n "$udev_rules" ]; then
     [ -s "$udev_rules" ] || die "udev rules file is empty or missing: $udev_rules"
 fi
 
+if [ -n "$build_info" ]; then
+    build_info="$(absolute_path "$build_info")"
+    [ -s "$build_info" ] || die "build info file is empty or missing: $build_info"
+fi
+
 if [ "${#targets[@]}" -eq 0 ]; then
     targets=("")
 fi
@@ -283,12 +296,15 @@ mkdir -p \
     "${stage}/install" \
     "${stage}/usr/bin" \
     "${stage}/usr/libexec/openrgb" \
-    "${stage}/usr/share/doc/openrgb-1.0"
+    "${stage}/usr/share/doc/openrgb-${openrgb_version}"
 
 cp -a "$source_appdir" "${stage}/usr/libexec/openrgb/OpenRGB.AppDir"
 cp "${SCRIPT_DIR}/doinst.sh" "${stage}/install/doinst.sh"
 cp "${SCRIPT_DIR}/slack-desc" "${stage}/install/slack-desc"
-cp "${SCRIPT_DIR}/README.openrgb" "${stage}/usr/share/doc/openrgb-1.0/README.openrgb"
+cp "${SCRIPT_DIR}/README.openrgb" "${stage}/usr/share/doc/openrgb-${openrgb_version}/README.openrgb"
+if [ -n "$build_info" ]; then
+    cp "$build_info" "${stage}/usr/share/doc/openrgb-${openrgb_version}/BUILDINFO"
+fi
 chmod 0755 "${stage}/install/doinst.sh"
 
 cat > "${stage}/usr/bin/openrgb" <<'EOF'
@@ -309,7 +325,11 @@ chmod 0755 "${stage}/usr/bin/openrgb"
 if [ -n "$udev_rules" ]; then
     cp "$udev_rules" "${stage}/etc/udev/rules.d/60-openrgb.rules"
 else
-    "${source_appdir}/AppRun" --print-udev-rules \
+    # Same as AppRun (which replaces LD_LIBRARY_PATH with the AppDir libraries), plus
+    # OPENRGB_EXTRA_LIBRARY_PATH for build hosts without libusb/libEGL/libOpenGL, which
+    # OpenRGB takes from the system (Unraid ships them).
+    LD_LIBRARY_PATH="${source_appdir}/usr/lib${OPENRGB_EXTRA_LIBRARY_PATH:+:${OPENRGB_EXTRA_LIBRARY_PATH}}" \
+        "${source_appdir}/usr/bin/OpenRGB" --print-udev-rules \
         > "${stage}/etc/udev/rules.d/60-openrgb.rules"
 fi
 

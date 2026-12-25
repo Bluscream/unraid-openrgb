@@ -10,10 +10,13 @@ repository=""
 release_tag=""
 package_path=""
 plugin_url=""
+upstream_ref=""
+upstream_commit=""
+upstream_url=""
 output_dir="${SCRIPT_DIR}/out"
 plugin_title="OpenRGB"
 plugin_author="Unraid"
-plugin_support_url="https://github.com/unraid/unraid-openrgb/issues"
+plugin_support_url=""
 plugin_icon="lightbulb-o"
 plugin_min_unraid="7.0.0"
 
@@ -35,6 +38,9 @@ Options:
   --release-tag VALUE   GitHub release tag that hosts the package assets.
   --package PATH        Generic Unraid .txz package to install.
   --plugin-url URL      URL used by Unraid for plugin updates.
+  --upstream-ref VALUE  Upstream OpenRGB tag or selector the package was built from.
+  --upstream-commit SHA Exact upstream OpenRGB commit the package was built from.
+  --upstream-url URL    Upstream release or commit page.
   --output-dir PATH     Directory for openrgb.plg. (default: packaging/slackware/out)
   -h, --help            Show this help.
 EOF
@@ -71,6 +77,21 @@ while [ "$#" -gt 0 ]; do
             plugin_url="$2"
             shift 2
             ;;
+        --upstream-ref)
+            [ "$#" -ge 2 ] || die "--upstream-ref needs a value"
+            upstream_ref="$2"
+            shift 2
+            ;;
+        --upstream-commit)
+            [ "$#" -ge 2 ] || die "--upstream-commit needs a value"
+            upstream_commit="$2"
+            shift 2
+            ;;
+        --upstream-url)
+            [ "$#" -ge 2 ] || die "--upstream-url needs a URL"
+            upstream_url="$2"
+            shift 2
+            ;;
         --output-dir)
             [ "$#" -ge 2 ] || die "--output-dir needs a path"
             output_dir="$2"
@@ -102,6 +123,16 @@ else
     plugin_url="https://github.com/${repository}/releases/latest/download/openrgb.plg"
 fi
 
+[ -z "$upstream_ref" ] || valid_value "$upstream_ref" || die "invalid upstream ref: $upstream_ref"
+[ -z "$upstream_commit" ] || [[ "$upstream_commit" =~ ^[0-9a-f]{40}$ ]] \
+    || die "invalid upstream commit: $upstream_commit"
+[ -z "$upstream_url" ] || [[ "$upstream_url" =~ ^https://[A-Za-z0-9._~/%:?=+-]+$ ]] \
+    || die "invalid upstream URL: $upstream_url"
+upstream_note="OpenRGB ${version}"
+[ -z "$upstream_ref" ] || upstream_note+=" from ${upstream_ref}"
+[ -z "$upstream_commit" ] || upstream_note+=" (commit ${upstream_commit})"
+
+plugin_support_url="https://github.com/${repository}/issues"
 [ -f "$package_path" ] || die "package does not exist: $package_path"
 
 package_name="$(basename "$package_path")"
@@ -132,6 +163,9 @@ cat > "$plugin_path" <<EOF
 <!ENTITY packageMD5 "${package_md5}">
 <!ENTITY packageURL "${package_url}">
 <!ENTITY pluginURL "${plugin_url}">
+<!ENTITY upstreamRef "${upstream_ref}">
+<!ENTITY upstreamCommit "${upstream_commit}">
+<!ENTITY upstreamURL "${upstream_url}">
 ]>
 <PLUGIN name="&name;" Title="&title;" author="&author;" version="&version;" pluginURL="&pluginURL;" min="${plugin_min_unraid}" support="${plugin_support_url}" icon="${plugin_icon}">
 
@@ -140,6 +174,7 @@ cat > "$plugin_path" <<EOF
 OpenRGB controls supported RGB lighting devices from Unraid.
 This plugin installs the OpenRGB command-line runtime, udev rules, and wrapper command.
 It does not install kernel modules or replace system libraries.
+Built from ${upstream_note}.
 Project: https://openrgb.org/
 ]]>
 </DESCRIPTION>
@@ -147,7 +182,7 @@ Project: https://openrgb.org/
 <CHANGES>
 <![CDATA[
 ###&version;
-- Install OpenRGB for Unraid.
+- Install ${upstream_note}.
 - Add plugin metadata and support links.
 ]]>
 </CHANGES>

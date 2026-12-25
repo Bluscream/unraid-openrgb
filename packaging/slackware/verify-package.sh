@@ -19,7 +19,7 @@ entries="$(tar -tJf "$package")" || die "cannot read package: $package"
 
 require_entry() {
     local expected="$1"
-    printf '%s\n' "$entries" | grep -Fqx "$expected" || die "package is missing: $expected"
+    grep -Fqx -- "$expected" <<< "$entries" || die "package is missing: $expected"
 }
 
 while IFS= read -r entry; do

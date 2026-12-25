@@ -1,14 +1,23 @@
-name: Check for OpenRGB updates
+name: Build OpenRGB Unraid package
 
 on:
-  schedule:
-    - cron: "17 */6 * * *"
+  # Disabled: workflows do not run under this account; uncomment if you fork this repository.
+  # schedule:
+  #   - cron: "17 */6 * * *"
   workflow_dispatch:
     inputs:
-      upstream_tag:
-        description: Optional stable or prerelease upstream tag; blank uses the newest stable release
+      openrgb_version:
+        description: >-
+          OPENRGB_VERSION: latest (newest stable), beta (newest stable or release candidate),
+          alpha (newest master CI build), an exact tag/version (release_1.1, 1.0rc2) or a commit hash
         required: false
+        default: latest
         type: string
+      apply_msi_patch:
+        description: Build from source with patches/msi-z890-carbon-wifi.patch instead of using the upstream AppImage
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -19,11 +28,12 @@ concurrency:
 
 jobs:
   package:
-    name: Build the latest OpenRGB Unraid package
+    name: Build the OpenRGB Unraid package
     runs-on: ubuntu-24.04
     env:
-      UPSTREAM_REPOSITORY: OpenRGB/OpenRGB
-      UPSTREAM_API: https://codeberg.org/api/v1/repos/OpenRGB/OpenRGB
+      # A scheduled run has no inputs and builds "latest".
+      OPENRGB_SELECTOR: ${{ inputs.openrgb_version || 'latest' }}
+      APPLY_MSI_PATCH: ${{ inputs.apply_msi_patch && 'true' || 'false' }}
       BUILD_IMAGE: registry.gitlab.com/openrgbdevelopers/openrgb-linux-ci-deb-builder:trixie-amd64
 
     steps:
@@ -32,135 +42,45 @@ jobs:
         with:
           fetch-depth: 1
 
-      - name: Select the newest upstream release
+      - name: Resolve OPENRGB_VERSION to an exact upstream build
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          REQUESTED_UPSTREAM_TAG: ${{ inputs.upstream_tag }}
         run: |
           set -euo pipefail
-
-          if [ -n "$REQUESTED_UPSTREAM_TAG" ]; then
-            release_json="$(curl --fail --location --retry 3 --retry-all-errors \
-              --silent --show-error \
-              "${UPSTREAM_API}/releases/tags/${REQUESTED_UPSTREAM_TAG}")"
-          else
-            release_json="$(curl --fail --location --retry 3 --retry-all-errors \
-              --silent --show-error \
-              "${UPSTREAM_API}/releases?limit=30" \
-              | jq -c '[.[] | select(.draft == false) | select(.tag_name | startswith("release_")) | select((.tag_name | startswith("release_candidate_")) | not)] | .[0]')"
+          packaging/slackware/resolve-openrgb.sh "$OPENRGB_SELECTOR" > resolved.env
+          cat resolved.env
+          # shellcheck source=/dev/null
+          source resolved.env
+          if [ "$APPLY_MSI_PATCH" = true ]; then
+            PACKAGE_RELEASE_TAG="${PACKAGE_RELEASE_TAG}-msi-patch"
+            printf 'PACKAGE_RELEASE_TAG=%s\n' "$PACKAGE_RELEASE_TAG" >> resolved.env
           fi
-          [ "$release_json" != "null" ] || { echo 'No upstream OpenRGB release was found.' >&2; exit 1; }
-
-          upstream_tag="$(jq -r '.tag_name' <<< "$release_json")"
-          [[ "$upstream_tag" =~ ^[A-Za-z0-9._-]+$ ]] \
-            || { echo "Unsupported upstream tag: $upstream_tag" >&2; exit 1; }
-
-          upstream_appimages="$(jq -c '[.assets[]
-            | select(.name | startswith("OpenRGB_"))
-            | select(.name | contains("_x86_64_"))
-            | select(.name | endswith(".AppImage"))]' <<< "$release_json")"
-          [ "$(jq 'length' <<< "$upstream_appimages")" -eq 1 ] \
-            || { echo "Expected one upstream x86_64 AppImage for $upstream_tag." >&2; exit 1; }
-
-          upstream_appimage_name="$(jq -r '.[0].name' <<< "$upstream_appimages")"
-          upstream_appimage_url="$(jq -r '.[0].browser_download_url' <<< "$upstream_appimages")"
-          [[ "$upstream_appimage_url" =~ ^https://codeberg\.org/OpenRGB/OpenRGB/releases/download/[^/]+/OpenRGB_[A-Za-z0-9._-]+\.AppImage$ ]] \
-            || { echo "Unexpected upstream AppImage URL: $upstream_appimage_url" >&2; exit 1; }
-
-          package_release_tag="openrgb-package-${upstream_tag}"
           package_exists=false
-          if gh release view "$package_release_tag" --json assets --jq '.assets[].name' 2>/dev/null \
+          if gh release view "$PACKAGE_RELEASE_TAG" --json assets --jq '.assets[].name' 2>/dev/null \
               | grep --extended-regexp --line-regexp 'openrgb-.*\.txz' >/dev/null; then
             package_exists=true
           fi
+          { cat resolved.env; printf 'PACKAGE_EXISTS=%s\n' "$package_exists"; } >> "$GITHUB_ENV"
 
-          upstream_prerelease="$(jq -r '.prerelease' <<< "$release_json")"
-          case "$upstream_tag" in
-            release_candidate_*) upstream_prerelease=true ;;
-          esac
-
-          {
-            printf 'UPSTREAM_TAG=%s\n' "$upstream_tag"
-            printf 'UPSTREAM_RELEASE_URL=https://codeberg.org/%s/releases/tag/%s\n' "$UPSTREAM_REPOSITORY" "$upstream_tag"
-            printf 'UPSTREAM_APPIMAGE_NAME=%s\n' "$upstream_appimage_name"
-            printf 'UPSTREAM_APPIMAGE_URL=%s\n' "$upstream_appimage_url"
-            printf 'UPSTREAM_PUBLISHED_AT=%s\n' "$(jq -r '.published_at' <<< "$release_json")"
-            printf 'UPSTREAM_PRERELEASE=%s\n' "$upstream_prerelease"
-            printf 'PACKAGE_RELEASE_TAG=%s\n' "$package_release_tag"
-            printf 'PACKAGE_EXISTS=%s\n' "$package_exists"
-          } >> "$GITHUB_ENV"
-
-          printf 'Selected upstream OpenRGB release: %s\n' "$upstream_tag"
-
-      - name: Download the exact upstream AppImage
-        if: env.PACKAGE_EXISTS == 'false' && env.UPSTREAM_PRERELEASE != 'true'
-        shell: bash
-        run: |
-          set -euo pipefail
-          curl --fail --location --retry 3 --retry-all-errors \
-            --silent --show-error \
-            "$UPSTREAM_APPIMAGE_URL" \
-            --output OpenRGB-x86_64.AppImage
-          chmod 0755 OpenRGB-x86_64.AppImage
-          test -s OpenRGB-x86_64.AppImage
-
-      - name: Install AppImage build dependency
-        if: env.PACKAGE_EXISTS == 'false' && env.UPSTREAM_PRERELEASE != 'true'
+      - name: Install AppImage extraction dependency
+        if: env.PACKAGE_EXISTS == 'false'
         shell: bash
         run: |
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y \
-            libegl1 libglvnd0 libopengl0 squashfs-tools
+            libegl1 libglvnd0 libopengl0 libusb-1.0-0 squashfs-tools
 
-      - name: Read OpenRGB version
-        if: env.PACKAGE_EXISTS == 'false'
+      - name: Build the patched AppImage from source
+        if: env.PACKAGE_EXISTS == 'false' && env.APPLY_MSI_PATCH == 'true'
         shell: bash
         run: |
-          set -euo pipefail
-
-          case "$UPSTREAM_TAG" in
-            release_candidate_*) version="${UPSTREAM_TAG#release_candidate_}" ;;
-            release_*) version="${UPSTREAM_TAG#release_}" ;;
-            *) echo "Unsupported OpenRGB release tag: $UPSTREAM_TAG" >&2; exit 1 ;;
-          esac
-          [[ "$version" =~ ^[0-9]+[A-Za-z0-9._-]*$ ]] || {
-            echo "Could not read the OpenRGB version from $UPSTREAM_TAG" >&2
-            exit 1
-          }
-          epoch="$(date --date="$UPSTREAM_PUBLISHED_AT" +%s)"
-          package_name="openrgb-${version}-x86_64-1_unraid.txz"
-
-          {
-            printf 'OPENRGB_VERSION=%s\n' "$version"
-            printf 'SOURCE_DATE_EPOCH=%s\n' "$epoch"
-            printf 'PACKAGE_NAME=%s\n' "$package_name"
-          } >> "$GITHUB_ENV"
-
-      - name: Download and patch prerelease source
-        if: env.PACKAGE_EXISTS == 'false' && env.UPSTREAM_PRERELEASE == 'true'
-        shell: bash
-        run: |
-          set -euo pipefail
-          git clone --depth 1 --branch "$UPSTREAM_TAG" --single-branch \
-            "https://codeberg.org/${UPSTREAM_REPOSITORY}.git" upstream
+          set -euxo pipefail
+          git init upstream
+          git -C upstream fetch --depth 1 https://codeberg.org/OpenRGB/OpenRGB.git "$UPSTREAM_COMMIT"
+          git -C upstream checkout --detach FETCH_HEAD
           git -C upstream apply "$GITHUB_WORKSPACE/patches/msi-z890-carbon-wifi.patch"
-
-      - name: Build the package from the upstream AppImage
-        if: env.PACKAGE_EXISTS == 'false' && env.UPSTREAM_PRERELEASE != 'true'
-        shell: bash
-        run: |
-          set -euxo pipefail
-          packaging/slackware/build-package.sh \
-            --appimage OpenRGB-x86_64.AppImage \
-            --version "$OPENRGB_VERSION"
-
-      - name: Build the patched prerelease package
-        if: env.PACKAGE_EXISTS == 'false' && env.UPSTREAM_PRERELEASE == 'true'
-        shell: bash
-        run: |
-          set -euxo pipefail
           docker pull "$BUILD_IMAGE"
           set +e
           docker run --rm \
@@ -181,56 +101,38 @@ jobs:
           build_status=$?
           set -e
           if [ "$build_status" -ne 0 ]; then
-            test -x upstream/OpenRGB-x86_64.AppImage
-            test -s upstream/60-openrgb.rules
-            printf 'warning: AppImage build returned status %s after producing expected outputs; continuing\n' \
-              "$build_status" >&2
+            printf 'warning: AppImage build returned status %s; checking outputs\n' "$build_status" >&2
           fi
+          sudo chown -R "$(id -u):$(id -g)" upstream
           test -x upstream/OpenRGB-x86_64.AppImage
-          docker run --rm \
-            --env OPENRGB_VERSION \
-            --env SOURCE_DATE_EPOCH \
-            --volume "$GITHUB_WORKSPACE:/workspace" \
-            --workdir /workspace \
-            "$BUILD_IMAGE" \
-            bash -lc '
-              apt-get update
-              DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends -y squashfs-tools
-              ./packaging/slackware/build-package.sh \
-                --appimage /workspace/upstream/OpenRGB-x86_64.AppImage \
-                --source-root /workspace/upstream \
-                --udev-rules /workspace/upstream/60-openrgb.rules \
-                --version "$OPENRGB_VERSION"
-            '
-          sudo chown -R "$(id -u):$(id -g)" packaging/slackware/out
 
-      - name: Generate the Unraid plugin file
+      - name: Build the package and plugin file
         if: env.PACKAGE_EXISTS == 'false'
         shell: bash
         run: |
-          set -euo pipefail
-          plugin_args=(
-            --version "$OPENRGB_VERSION"
-            --repository "$GITHUB_REPOSITORY"
-            --release-tag "$PACKAGE_RELEASE_TAG"
-            --package "packaging/slackware/out/${PACKAGE_NAME}"
-          )
-          if [ "$UPSTREAM_PRERELEASE" = true ]; then
-            plugin_args+=(
-              --plugin-url "https://github.com/${GITHUB_REPOSITORY}/releases/download/${PACKAGE_RELEASE_TAG}/openrgb.plg"
-            )
+          set -euxo pipefail
+          build_args=(--repository "$GITHUB_REPOSITORY")
+          if [ "$APPLY_MSI_PATCH" = true ]; then
+            build_args+=(--appimage upstream/OpenRGB-x86_64.AppImage)
           fi
-          packaging/slackware/build-plugin.sh \
-            "${plugin_args[@]}"
-
-      - name: Confirm package outputs
-        if: env.PACKAGE_EXISTS == 'false'
-        shell: bash
-        run: |
-          set -euo pipefail
-          test -s "packaging/slackware/out/${PACKAGE_NAME}"
-          test -s "packaging/slackware/out/${PACKAGE_NAME}.md5"
+          packaging/slackware/build-release.sh "${build_args[@]}" "$OPENRGB_SELECTOR"
+          if [ "$APPLY_MSI_PATCH" = true ]; then
+            # The plugin must point at the -msi-patch release that hosts this package.
+            packaging/slackware/build-plugin.sh \
+              --version "$OPENRGB_VERSION" \
+              --repository "$GITHUB_REPOSITORY" \
+              --release-tag "$PACKAGE_RELEASE_TAG" \
+              --package "packaging/slackware/out/openrgb-${OPENRGB_VERSION}-x86_64-1_unraid.txz" \
+              --upstream-ref "${UPSTREAM_TAG:-$OPENRGB_REQUESTED}" \
+              --upstream-commit "$UPSTREAM_COMMIT" \
+              --upstream-url "$UPSTREAM_SOURCE_URL" \
+              --plugin-url "https://github.com/${GITHUB_REPOSITORY}/releases/download/${PACKAGE_RELEASE_TAG}/openrgb.plg"
+          fi
+          package_name="openrgb-${OPENRGB_VERSION}-x86_64-1_unraid.txz"
+          test -s "packaging/slackware/out/${package_name}"
+          test -s "packaging/slackware/out/${package_name}.md5"
           test -s packaging/slackware/out/openrgb.plg
+          printf 'PACKAGE_NAME=%s\n' "$package_name" >> "$GITHUB_ENV"
 
       - name: Create the package release
         if: env.PACKAGE_EXISTS == 'false'
@@ -239,27 +141,24 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-
           release_flags=()
-          if [ "$UPSTREAM_PRERELEASE" = true ]; then
+          if [ "$PACKAGE_PRERELEASE" = true ] || [ "$APPLY_MSI_PATCH" = true ]; then
             release_flags+=(--prerelease)
           fi
-
+          if [ "$OPENRGB_REQUESTED" != latest ] || [ "$APPLY_MSI_PATCH" = true ]; then
+            # releases/latest/download/openrgb.plg must keep pointing at a "latest" build.
+            release_flags+=(--latest=false)
+          fi
           if ! gh release view "$PACKAGE_RELEASE_TAG" >/dev/null 2>&1; then
             gh release create "$PACKAGE_RELEASE_TAG" \
               --target "$GITHUB_SHA" \
-              --title "OpenRGB ${OPENRGB_VERSION} Unraid package (${UPSTREAM_TAG})" \
-              --notes "Built from upstream OpenRGB release ${UPSTREAM_TAG}.\n\nSource: ${UPSTREAM_RELEASE_URL}" \
+              --title "OpenRGB ${OPENRGB_VERSION} Unraid package (${UPSTREAM_TAG:-$OPENRGB_REQUESTED})" \
+              --notes "Built from upstream OpenRGB ${UPSTREAM_TAG:-CI build}, commit ${UPSTREAM_COMMIT}.
+
+          Selector: ${OPENRGB_REQUESTED}
+          Source: ${UPSTREAM_SOURCE_URL}" \
               "${release_flags[@]}"
           fi
-
-      - name: Upload the package release assets
-        if: env.PACKAGE_EXISTS == 'false'
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
           gh release upload "$PACKAGE_RELEASE_TAG" \
             "packaging/slackware/out/${PACKAGE_NAME}" \
             "packaging/slackware/out/${PACKAGE_NAME}.md5" \
